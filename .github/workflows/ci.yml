@@ -47,34 +47,45 @@ jobs:
       version: ${{ steps.coords.outputs.version }}
 
   build:
-    runs-on: ubuntu-22.04
+    name: build (${{ matrix.os }}, JDK ${{ matrix.java }})
+    runs-on: ${{ matrix.os }}
     needs: archetype
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        java: ['21', '23']
+    env:
+      # Solo la combinacion de referencia (ubuntu-22.04 + JDK 21) publica artefactos
+      PUBLICAR: ${{ matrix.os == 'ubuntu-22.04' && matrix.java == '21' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar JDK 21
+      - name: Configurar JDK ${{ matrix.java }}
         uses: actions/setup-java@v4
         with:
-          java-version: '21'
+          java-version: ${{ matrix.java }}
           distribution: 'temurin'
 
       - name: Restaurar caché de dependencias
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository
-          key: maven-dependencies-${{ needs.archetype.outputs.artifact }}-${{ needs.archetype.outputs.version }}-${{ hashFiles('**/pom.xml') }}
+          key: maven-dependencies-${{ matrix.os }}-jdk${{ matrix.java }}-${{ needs.archetype.outputs.artifact }}-${{ needs.archetype.outputs.version }}-${{ hashFiles('**/pom.xml') }}
 
       - name: Construir y empaquetar
         run: mvn clean compile test package verify
 
       - name: Guardar JAR
+        if: env.PUBLICAR == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ needs.archetype.outputs.artifact }}-${{ needs.archetype.outputs.version }}-jar
           path: target/${{ needs.archetype.outputs.artifact }}-${{ needs.archetype.outputs.version }}.jar
 
       - name: Guardar reporte de cobertura
+        if: env.PUBLICAR == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
@@ -112,3 +123,10 @@ jobs:
              exit 1
           fi
           echo "Coverage meets the threshold: $COVERAGE%"
+          echo "COVERAGE=$COVERAGE" >> $GITHUB_ENV
+
+      - name: Publicar resumen de cobertura (solo rama master)
+        if: github.ref == 'refs/heads/master'
+        run: |
+          echo "### Cobertura de lineas: $COVERAGE%" >> $GITHUB_STEP_SUMMARY
+          echo "Artefacto: ${{ needs.archetype.outputs.artifact }}-${{ needs.archetype.outputs.version }} (commit ${GITHUB_SHA::7})" >> $GITHUB_STEP_SUMMARY
